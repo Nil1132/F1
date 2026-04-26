@@ -27,7 +27,7 @@ F1/
 `analysis.py` 会自动在常见路径中查找 CSV 文件，例如当前目录下的 `data/`、`F1/data/` 或 `F1/data/archive/`。因此，只要数据文件位于这些目录之一，通常不需要手动修改路径。
 
 ## 2. Data Sources
-
+来源：https://www.kaggle.com/datasets/rohanrao/formula-1-world-championship-1950-2020/data
 项目主要使用以下 CSV 文件：
 
 | File | Purpose |
