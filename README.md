@@ -1,4 +1,5 @@
 # F1 Undercut Strategy Prediction Project
+## Pit stops analysis anf try to pridict the proper pit in time
 
 本项目基于 Formula 1 历史比赛数据，构建用于分析和预测 undercut 策略效果的机器学习流程。项目从进站记录、圈速、比赛结果、车手、车队和赛道信息中提取特征，最终训练逻辑回归和随机森林模型，分别预测：
 
