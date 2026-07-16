@@ -61,6 +61,26 @@ def find_best_thresholds(y_true, y_proba):
 		'youden_j': float(youden_j)
 	}
 
+
+def temporal_split_by_race(race_ids, train_frac=0.70, val_frac=0.15):
+	"""按 raceId 排序后按时间顺序切分。同一场比赛的样本绝不跨集合。"""
+	uniq = np.sort(np.unique(race_ids))
+	n = len(uniq)
+	n_tr = int(n * train_frac)
+	n_va = int(n * val_frac)
+
+	tr_races = set(uniq[:n_tr])
+	va_races = set(uniq[n_tr:n_tr + n_va])
+	te_races = set(uniq[n_tr + n_va:])
+
+	tr = np.array([r in tr_races for r in race_ids])
+	va = np.array([r in va_races for r in race_ids])
+	te = np.array([r in te_races for r in race_ids])
+
+	print(f"  时序切分: train={tr.sum()}行/{len(tr_races)}场, val={va.sum()}行/{len(va_races)}场, test={te.sum()}行/{len(te_races)}场")
+	return tr, va, te
+
+
 # 导入 analysis.py 中的数据
 import analysis
 
@@ -160,6 +180,9 @@ print(f"label_hard: {df_clean['label_hard'].value_counts().to_dict()}")
 # 准备标签
 y_overall = df_clean['label_overall']
 y_hard = df_clean['label_hard']
+
+# 提取 raceId 用于时序切分对比
+race_ids_all = dataset.loc[df_clean.index, 'raceId'].values
 
 
 # ============================================
@@ -391,6 +414,61 @@ summary_df = pd.DataFrame({
 				roc_auc_hard if roc_auc_hard else 0, roc_auc_hard if roc_auc_hard else 0, roc_auc_hard if roc_auc_hard else 0]
 })
 print(summary_df.to_string(index=False))
+
+# ============================================
+# 时序切分 vs 随机切分 对比
+# ============================================
+print("\n\n" + "="*80)
+print("SPLIT COMPARISON: Random vs Temporal (by raceId)")
+print("="*80)
+
+tr, va, te = temporal_split_by_race(race_ids_all)
+temporal_results = {}
+for label_name, feature_cols, y_full in [
+    ("label_overall", feature_cols_overall, y_overall),
+    ("label_hard", feature_cols_hard, y_hard),
+]:
+    X_full = df_clean[feature_cols]
+    X_tr, y_tr = X_full[tr].values, y_full[tr].values
+    X_va, y_va = X_full[va].values, y_full[va].values
+    X_te, y_te = X_full[te].values, y_full[te].values
+
+    scaler = StandardScaler().fit(X_tr)
+    X_tr_s = scaler.transform(X_tr)
+    X_te_s = scaler.transform(X_te)
+
+    clf = LogisticRegression(max_iter=2000, random_state=42, class_weight="balanced")
+    clf.fit(X_tr_s, y_tr)
+    p_te = clf.predict_proba(X_te_s)[:, 1]
+    pred_te = clf.predict(X_te_s)
+
+    acc_t = accuracy_score(y_te, pred_te)
+    f1_t = f1_score(y_te, pred_te, zero_division=0)
+    try:
+        auc_t = roc_auc_score(y_te, p_te)
+    except Exception:
+        auc_t = float("nan")
+
+    temporal_results[label_name] = (acc_t, f1_t, auc_t)
+    print(f"\n[TEMPORAL] {label_name}: Acc={acc_t:.4f}, F1={f1_t:.4f}, AUC={auc_t:.4f}")
+    print(f"  Train races={len(set(race_ids_all[tr]))}, Val races={len(set(race_ids_all[va]))}, Test races={len(set(race_ids_all[te]))}")
+
+# Print comparison table using variables from the random-split runs above
+print("\n--- Split Method Comparison ---")
+print(f"{'Label':<16} {'Metric':<10} {'Random(Old)':<14} {'Temporal(New)':<14} {'Delta':<10}")
+print("-" * 64)
+for label_name, acc_old, f1_old, auc_old in [
+    ("label_overall", accuracy_overall, f1_overall,
+     roc_auc_overall if roc_auc_overall else float("nan")),
+    ("label_hard", accuracy_hard, f1_hard,
+     roc_auc_hard if roc_auc_hard else float("nan")),
+]:
+    acc_new, f1_new, auc_new = temporal_results[label_name]
+    print(f"{label_name:<16} {'Accuracy':<10} {acc_old:<14.4f} {acc_new:<14.4f} {acc_new-acc_old:<+10.4f}")
+    print(f"{label_name:<16} {'F1':<10} {f1_old:<14.4f} {f1_new:<14.4f} {f1_new-f1_old:<+10.4f}")
+    print(f"{label_name:<16} {'AUC':<10} {auc_old:<14.4f} {auc_new:<14.4f} {auc_new-auc_old:<+10.4f}")
+
+print("\nNOTE: 时序切分下测试集来自未来的比赛，指标下降是预期行为——原随机切分存在比赛级别的数据泄露。")
 
 print("\n" + "="*80)
 print("Analysis complete!")
