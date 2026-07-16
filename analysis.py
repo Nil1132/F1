@@ -1522,11 +1522,27 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 				(pit_gain_map['gain_ms'] <= q3_global + 1.5 * iqr_global)
 			]
 			
+
+			# --- n_prior_pits: 本场比赛中在 my_pit_lap 之前已完成首停的车手数量 ---
+			pit_clean_ref = data_dict.get("pit_stops_clean")
+			if pit_clean_ref is not None:
+				first_pits_all = pit_clean_ref.groupby(["raceId", "driverId"])["lap"].min().reset_index()
+				first_pits_all = first_pits_all.rename(columns={"lap": "first_pit_lap"})
+				n_prior_list = []
+				for idx2, row2 in df.iterrows():
+					race_pits = first_pits_all[first_pits_all["raceId"] == row2["raceId"]]
+					count = int((race_pits["first_pit_lap"] < row2["my_pit_lap"]).sum())
+					n_prior_list.append(count)
+				df["n_prior_pits"] = n_prior_list
+			else:
+				df["n_prior_pits"] = pd.NA
+
 			global_mean = gain_clean['gain_ms'].median()
 			circuit_means = gain_clean.groupby('circuitId')['gain_ms'].median().to_dict()
 			team_means = gain_clean.groupby('teamId')['gain_ms'].median().to_dict()
 			
 			gain_est_list = []
+			gain_est_source_list = []
 			for idx, row in df.iterrows():
 				race_id = row['raceId']
 				circuit_id = row['circuitId']
@@ -1534,6 +1550,7 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 				pit_lap = row['my_pit_lap']
 				
 				if pd.isna(pit_lap):
+					gain_est_source_list.append(pd.NA)
 					gain_est_list.append(pd.NA)
 					continue
 				
@@ -1546,11 +1563,13 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 				if len(past_gains_race) >= 5:
 					# 有充足的同场历史数据，使用中位数
 					gain_est = past_gains_race.median()
+					gain_est_source = "race"
 				elif len(past_gains_race) >= 2:
 					# 同场历史数据较少，结合赛道平均值
 					race_median = past_gains_race.median()
 					circuit_avg = circuit_means.get(circuit_id, global_mean)
 					gain_est = 0.7 * race_median + 0.3 * circuit_avg
+					gain_est_source = "blend"
 				else:
 					# 策略2: 使用赛道历史数据（同一赛道，不同场次）
 					past_gains_circuit = pit_gain_map[
@@ -1561,18 +1580,23 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 					if len(past_gains_circuit) >= 3:
 						# 有赛道历史数据
 						gain_est = past_gains_circuit.median()
+						gain_est_source = "circuit"
 					else:
 						# 策略3: 使用车队平均值
 						team_avg = team_means.get(team_id, None)
 						if team_avg is not None:
 							gain_est = team_avg
+							gain_est_source = "team"
 						else:
 							# 策略4: 最后使用全局平均值
 							gain_est = global_mean
+							gain_est_source = "global"
 				
 				gain_est_list.append(gain_est)
+				gain_est_source_list.append(gain_est_source)
 			
 			df['gain_est'] = gain_est_list	# 计算 Net Advantage = gain_est - gap_before（带异常值截断）
+			df['gain_est_source'] = gain_est_source_list
 		else:
 			df["gain_ms"] = pd.NA
 			df["gain_est"] = pd.NA
@@ -1618,6 +1642,12 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 		if na_col in df.columns:
 			out_cols.append(na_col)
 
+
+	# 新增特征：n_prior_pits + gain_est_source
+	new_feature_cols = ["n_prior_pits", "gain_est_source"]
+	for nf_col in new_feature_cols:
+		if nf_col in df.columns:
+			out_cols.append(nf_col)
 	undercut_dataset = df[out_cols].copy()
 
 	# 统一时间单位为秒（将 milliseconds 转换为 seconds）
