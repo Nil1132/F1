@@ -836,7 +836,7 @@ def compute_undercut_outcome(data_dict: dict) -> pd.DataFrame | None:
 	  - gap_change = gap_after - gap_before
 
 	成功定义：
-	  - hard_success（反超成功）：在 lap_after 我的位置优于对手（my_position_after < opp_position_after）。
+	  - hard_success（反超成功）：gap_after < 0，即我在 lap_after 的累计时间小于对手（时间口径）。
 	  - soft_success（差距缩小）：未反超但 gap_after < gap_before（差距变小）。
 
 	机器学习标签仅输出：
@@ -924,6 +924,23 @@ def compute_undercut_outcome(data_dict: dict) -> pd.DataFrame | None:
 		f"hard_only_success(label_hard=1)={hard_only_successes}"
 	)
 
+
+
+	# Validate: time-based (gap_after<0) vs position-based (my_pos<opp_pos)
+	if "my_position_after" in out.columns and "opp_position_after" in out.columns:
+		pos_hard = pd.to_numeric(out["my_position_after"], errors="coerce") < pd.to_numeric(out["opp_position_after"], errors="coerce")
+		time_hard = out["hard_success"].astype(bool)
+		both_valid = pos_hard.notna() & time_hard.notna()
+		agree = (pos_hard[both_valid] == time_hard[both_valid]).sum()
+		total_valid = both_valid.sum()
+		agree_rate = agree / total_valid * 100 if total_valid > 0 else float("nan")
+		time_only = (time_hard[both_valid] & ~pos_hard[both_valid]).sum()
+		pos_only = (pos_hard[both_valid] & ~time_hard[both_valid]).sum()
+		print(
+			f"Hard-success definition check: time(gap_after<0) vs position(my_pos<opp_pos) "
+			f"agree={agree}/{total_valid} ({agree_rate:.1f}%), "
+			f"time_only={time_only}, pos_only={pos_only}"
+		)
 
 	return out
 
@@ -1488,74 +1505,77 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 				else:
 					gain_list.append(pd.NA)
 			
-		df['gain_ms'] = gain_list
-		
-		# 计算 gain_est（优化版：分层回退策略 + 赛道/车队分组）
-		pit_gain_map = df[['raceId', 'circuitId', 'teamId', 'my_pit_lap', 'gain_ms']].copy()
-		pit_gain_map = pit_gain_map.dropna(subset=['my_pit_lap', 'gain_ms'])
-		pit_gain_map['my_pit_lap'] = pit_gain_map['my_pit_lap'].astype(int)
-		
-		# 预先计算全局、赛道、车队的历史平均值（排除异常值）
-		# 使用 IQR 方法剔除异常值
-		q1_global = pit_gain_map['gain_ms'].quantile(0.25)
-		q3_global = pit_gain_map['gain_ms'].quantile(0.75)
-		iqr_global = q3_global - q1_global
-		gain_clean = pit_gain_map[
-			(pit_gain_map['gain_ms'] >= q1_global - 1.5 * iqr_global) &
-			(pit_gain_map['gain_ms'] <= q3_global + 1.5 * iqr_global)
-		]
-		
-		global_mean = gain_clean['gain_ms'].median()
-		circuit_means = gain_clean.groupby('circuitId')['gain_ms'].median().to_dict()
-		team_means = gain_clean.groupby('teamId')['gain_ms'].median().to_dict()
-		
-		gain_est_list = []
-		for idx, row in df.iterrows():
-			race_id = row['raceId']
-			circuit_id = row['circuitId']
-			team_id = row['teamId']
-			pit_lap = row['my_pit_lap']
+			df['gain_ms'] = gain_list
 			
-			if pd.isna(pit_lap):
-				gain_est_list.append(pd.NA)
-				continue
+			# 计算 gain_est（优化版：分层回退策略 + 赛道/车队分组）
+			pit_gain_map = df[['raceId', 'circuitId', 'teamId', 'my_pit_lap', 'gain_ms']].copy()
+			pit_gain_map = pit_gain_map.dropna(subset=['my_pit_lap', 'gain_ms'])
+			pit_gain_map['my_pit_lap'] = pit_gain_map['my_pit_lap'].astype(int)
 			
-			# 策略1: 使用同场比赛历史数据（排除自己，避免数据泄露）
-			past_gains_race = pit_gain_map[
-				(pit_gain_map['raceId'] == race_id) &
-				(pit_gain_map['my_pit_lap'] < pit_lap)  # 严格小于，排除自己
-			]['gain_ms']
+			# 预先计算全局、赛道、车队的历史平均值（排除异常值）
+			# 使用 IQR 方法剔除异常值
+			q1_global = pit_gain_map['gain_ms'].quantile(0.25)
+			q3_global = pit_gain_map['gain_ms'].quantile(0.75)
+			iqr_global = q3_global - q1_global
+			gain_clean = pit_gain_map[
+				(pit_gain_map['gain_ms'] >= q1_global - 1.5 * iqr_global) &
+				(pit_gain_map['gain_ms'] <= q3_global + 1.5 * iqr_global)
+			]
 			
-			if len(past_gains_race) >= 5:
-				# 有充足的同场历史数据，使用中位数
-				gain_est = past_gains_race.median()
-			elif len(past_gains_race) >= 2:
-				# 同场历史数据较少，结合赛道平均值
-				race_median = past_gains_race.median()
-				circuit_avg = circuit_means.get(circuit_id, global_mean)
-				gain_est = 0.7 * race_median + 0.3 * circuit_avg
-			else:
-				# 策略2: 使用赛道历史数据（同一赛道，不同场次）
-				past_gains_circuit = pit_gain_map[
-					(pit_gain_map['circuitId'] == circuit_id) &
-					(pit_gain_map['raceId'] != race_id)
+			global_mean = gain_clean['gain_ms'].median()
+			circuit_means = gain_clean.groupby('circuitId')['gain_ms'].median().to_dict()
+			team_means = gain_clean.groupby('teamId')['gain_ms'].median().to_dict()
+			
+			gain_est_list = []
+			for idx, row in df.iterrows():
+				race_id = row['raceId']
+				circuit_id = row['circuitId']
+				team_id = row['teamId']
+				pit_lap = row['my_pit_lap']
+				
+				if pd.isna(pit_lap):
+					gain_est_list.append(pd.NA)
+					continue
+				
+				# 策略1: 使用同场比赛历史数据（排除自己，避免数据泄露）
+				past_gains_race = pit_gain_map[
+					(pit_gain_map['raceId'] == race_id) &
+					(pit_gain_map['my_pit_lap'] < pit_lap)  # 严格小于，排除自己
 				]['gain_ms']
 				
-				if len(past_gains_circuit) >= 3:
-					# 有赛道历史数据
-					gain_est = past_gains_circuit.median()
+				if len(past_gains_race) >= 5:
+					# 有充足的同场历史数据，使用中位数
+					gain_est = past_gains_race.median()
+				elif len(past_gains_race) >= 2:
+					# 同场历史数据较少，结合赛道平均值
+					race_median = past_gains_race.median()
+					circuit_avg = circuit_means.get(circuit_id, global_mean)
+					gain_est = 0.7 * race_median + 0.3 * circuit_avg
 				else:
-					# 策略3: 使用车队平均值
-					team_avg = team_means.get(team_id, None)
-					if team_avg is not None:
-						gain_est = team_avg
+					# 策略2: 使用赛道历史数据（同一赛道，不同场次）
+					past_gains_circuit = pit_gain_map[
+						(pit_gain_map['circuitId'] == circuit_id) &
+						(pit_gain_map['raceId'] != race_id)
+					]['gain_ms']
+					
+					if len(past_gains_circuit) >= 3:
+						# 有赛道历史数据
+						gain_est = past_gains_circuit.median()
 					else:
-						# 策略4: 最后使用全局平均值
-						gain_est = global_mean
+						# 策略3: 使用车队平均值
+						team_avg = team_means.get(team_id, None)
+						if team_avg is not None:
+							gain_est = team_avg
+						else:
+							# 策略4: 最后使用全局平均值
+							gain_est = global_mean
+				
+				gain_est_list.append(gain_est)
 			
-			gain_est_list.append(gain_est)
-		
-		df['gain_est'] = gain_est_list	# 计算 Net Advantage = gain_est - gap_before（带异常值截断）
+			df['gain_est'] = gain_est_list	# 计算 Net Advantage = gain_est - gap_before（带异常值截断）
+		else:
+			df["gain_ms"] = pd.NA
+			df["gain_est"] = pd.NA
 	if 'gain_est' in df.columns and 'gap_before' in df.columns:
 		net_adv_raw = pd.to_numeric(df['gain_est'], errors='coerce') - pd.to_numeric(df['gap_before'], errors='coerce')
 		

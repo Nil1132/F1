@@ -36,6 +36,27 @@ def save_shap_plots(model_tag, shap_values, feature_df):
 # 导入 analysis.py 中的数据
 import analysis
 
+
+# ============================================
+# LEAKY_COLS blacklist: explicit, donot rely on memory
+# ============================================
+# Rule: only use info physically available at the moment of pit entry.
+LEAKY_COLS = {
+	# label itself & direct label sources
+	"label_hard", "label_overall", "hard_success", "soft_success", "outcome_type",
+	"gap_after", "gap_after_sec",
+	"gap_change", "gap_change_sec",
+	"my_cum_after", "opp_cum_after",
+	"my_position_after", "opp_position_after", "my_ahead_after",
+
+	# post-pit observations: unknowable at decision time
+	"gain_ms", "gain_sec",
+
+	# ID columns: grouping keys / high-cardinality noise
+	"raceId", "driverId", "opponent_driverId", "circuit_name",
+	"circuitId", "total_laps",
+}
+
 # 获取 undercut_dataset
 dataset = analysis.data.get('undercut_dataset')
 if dataset is None:
@@ -58,6 +79,16 @@ missing_features = [col for col in all_feature_cols if col not in dataset.column
 if missing_features:
 	print(f"\nWarning: Missing features: {missing_features}")
 	all_feature_cols = [col for col in all_feature_cols if col in dataset.columns]
+
+# LEAKY_COLS check
+leaky_in_features = [col for col in all_feature_cols if col in LEAKY_COLS]
+if leaky_in_features:
+	print(f"ERROR: Leaky columns found in feature list: {leaky_in_features}")
+	feature_cols_overall = [col for col in feature_cols_overall if col not in LEAKY_COLS]
+	feature_cols_hard = [col for col in feature_cols_hard if col not in LEAKY_COLS]
+	all_feature_cols = [col for col in all_feature_cols if col not in LEAKY_COLS]
+else:
+	print("LEAKY_COLS check passed: no leaky columns in feature list")
 	feature_cols_overall = [col for col in feature_cols_overall if col in dataset.columns]
 	feature_cols_hard = [col for col in feature_cols_hard if col in dataset.columns]
 

@@ -64,6 +64,27 @@ def find_best_thresholds(y_true, y_proba):
 # 导入 analysis.py 中的数据
 import analysis
 
+# ============================================
+# 泄露黑名单 —— 显式声明，不依赖人工记忆
+# ============================================
+# 规则：只允许使用「我进站那一刻」物理上已经存在的信息。
+LEAKY_COLS = {
+	# 标签本身 & 标签的直接来源
+	"label_hard", "label_overall", "hard_success", "soft_success", "outcome_type",
+	"gap_after", "gap_after_sec",          # label_hard 就是 gap_after < 0
+	"gap_change", "gap_change_sec",        # label_overall 就是 gap_change < 0
+	"my_cum_after", "opp_cum_after",
+	"my_position_after", "opp_position_after", "my_ahead_after",
+
+	# post-pit 观测量：进站决策时不可能知道
+	# gain_ms 用了 pit_lap+2/+3/+4 的圈速 -> 决策时不存在，且与结算窗口重叠
+	"gain_ms", "gain_sec",
+
+	# ID 类：不是特征，是分组键 / 高基数噪声
+	"raceId", "driverId", "opponent_driverId", "circuit_name",
+	"circuitId", "total_laps",
+}
+
 # 获取 undercut_dataset
 dataset = analysis.data.get('undercut_dataset')
 if dataset is None:
@@ -89,6 +110,16 @@ if missing_features:
 	all_feature_cols = [col for col in all_feature_cols if col in dataset.columns]
 	feature_cols_overall = [col for col in feature_cols_overall if col in dataset.columns]
 	feature_cols_hard = [col for col in feature_cols_hard if col in dataset.columns]
+
+# 泄露黑名单检查：确保没有泄露列混入特征集
+leaky_in_features = [col for col in all_feature_cols if col in LEAKY_COLS]
+if leaky_in_features:
+	print(f"ERROR: Leaky columns found in feature list: {leaky_in_features}")
+	feature_cols_overall = [col for col in feature_cols_overall if col not in LEAKY_COLS]
+	feature_cols_hard = [col for col in feature_cols_hard if col not in LEAKY_COLS]
+	all_feature_cols = [col for col in all_feature_cols if col not in LEAKY_COLS]
+else:
+	print("LEAKY_COLS check passed: no leaky columns in feature list")
 
 print(f"\nFeatures for label_overall: {feature_cols_overall}")
 print(f"Features for label_hard: {feature_cols_hard}")
