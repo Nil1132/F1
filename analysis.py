@@ -1648,4 +1648,10 @@ def build_undercut_dataset(data_dict: dict) -> pd.DataFrame | None:
 # 执行 Step 9：构建 Undercut 数据集
 undercut_dataset = build_undercut_dataset(data)
 
+# --- 落盘数据集 ---
+if undercut_dataset is not None:
+    csv_path = base / 'data' / 'undercut_dataset.csv'
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    undercut_dataset.to_csv(csv_path, index=False)
+    print(f"Saved undercut_dataset to: {csv_path}  shape={undercut_dataset.shape}")
 
