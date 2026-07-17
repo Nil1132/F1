@@ -268,7 +268,7 @@ def report(name, y_true, p, thr):
 # ============================================================
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default="undercut_dataset.csv")
+    ap.add_argument("--csv", default="data/undercut_dataset.csv")
     ap.add_argument("--label", default="label_hard",
                     choices=["label_hard", "label_overall"])
     ap.add_argument("--hidden", default="64,32",
