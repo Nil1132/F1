@@ -1,0 +1,260 @@
+{
+  "labels": {
+    "label_hard": {
+      "k": {
+        "k_pit": 12,
+        "k_team": 10,
+        "k_gain": 8,
+        "cv_auc": 0.672094943240454
+      },
+      "LR": {
+        "auc": 0.7306306306306307,
+        "f1_best": 0.5837837837837838,
+        "thr": 0.4599133363490903,
+        "f1_at_05": 0.588957055214724,
+        "cm": [
+          [
+            63,
+            57
+          ],
+          [
+            20,
+            54
+          ]
+        ],
+        "C": 0.01,
+        "cv_auc": 0.6943816649466805
+      },
+      "vif": {
+        "position_in": 2.2,
+        "gap_before_sec": 1.5,
+        "my_pit_lap": 16.6,
+        "race_progress": 19.8,
+        "race_quartile": 4.9,
+        "n_prior_pits": 2.3,
+        "driver_age": 1.1,
+        "is_street_circuit": 2.1,
+        "phy_diff": 2.1,
+        "weather_light_rain": 1.3,
+        "weather_heavy_rain": 1.6,
+        "circuit_pit_est": 2.7,
+        "my_team_off_est": 1.2,
+        "opp_team_off_est": 1.4,
+        "gain_est": 3.0,
+        "overtake_difficulty": 1.4
+      },
+      "RF": {
+        "auc": 0.7881756756756757,
+        "f1_best": 0.6395939086294417,
+        "thr": 0.38081626722769235,
+        "f1_at_05": 0.6352941176470588,
+        "cm": [
+          [
+            60,
+            60
+          ],
+          [
+            11,
+            63
+          ]
+        ],
+        "params": "{'max_depth': 3, 'max_features': 0.5, 'min_samples_leaf': 5}",
+        "cv_auc": 0.716525914459351
+      },
+      "XGB": {
+        "auc": 0.7168355855855856,
+        "f1_best": 0.6407766990291263,
+        "thr": 0.2504231631755829,
+        "f1_at_05": 0.5930232558139535,
+        "cm": [
+          [
+            54,
+            66
+          ],
+          [
+            8,
+            66
+          ]
+        ],
+        "params": "{'learning_rate': 0.05, 'max_depth': 4, 'min_child_weight': 3, 'reg_alpha': 0, 'reg_lambda': 10}",
+        "cv_auc": 0.7036069544776975
+      },
+      "MLP": {
+        "auc": 0.7238738738738739,
+        "f1_best": 0.6176470588235294,
+        "thr": 0.43560633063316345,
+        "f1_at_05": 0.5298013245033113,
+        "cm": [
+          [
+            53,
+            67
+          ],
+          [
+            11,
+            63
+          ]
+        ],
+        "val_auc": 0.7908496732026143
+      },
+      "boundary": {
+        "RF_2022_23": 0.7881756756756757,
+        "RF_merged": 0.795608108108108,
+        "LR_2022_23": 0.7306306306306307,
+        "LR_merged": 0.7402027027027027
+      },
+      "ablation": {
+        "LR_plus_collinear": 0.73,
+        "RF_plus_collinear": 0.79,
+        "LR_eb_const": 0.739,
+        "RF_eb_const": 0.788,
+        "RF_methodA": 0.788,
+        "LR_no_phy": 0.742,
+        "RF_no_phy": 0.784
+      },
+      "sc_diagnostic": {
+        "no_sc": {
+          "n": 163,
+          "auc": 0.822
+        },
+        "sc": {
+          "n": 31,
+          "auc": 0.493
+        }
+      },
+      "perm_importance": {
+        "gap_before_sec": 0.2339,
+        "circuit_pit_prior": 0.0059,
+        "my_team_off_prior": 0.0048,
+        "position_in": 0.0047,
+        "opp_team_off_prior": 0.0043,
+        "gain_prior": 0.0039,
+        "my_pit_lap": 0.0016,
+        "driver_age": 0.001,
+        "n_prior_pits": 0.0005,
+        "gain_n": 0.0004
+      }
+    },
+    "label_overall": {
+      "k": {
+        "k_pit": 12,
+        "k_team": 10,
+        "k_gain": 1,
+        "cv_auc": 0.5906803464853001
+      },
+      "LR": {
+        "auc": 0.6425304878048781,
+        "f1_best": 0.725925925925926,
+        "thr": 0.4910828889178157,
+        "f1_at_05": 0.6305418719211823,
+        "cm": [
+          [
+            22,
+            60
+          ],
+          [
+            14,
+            98
+          ]
+        ],
+        "C": 0.001,
+        "cv_auc": 0.5923465286003986
+      },
+      "vif": {
+        "position_in": 2.2,
+        "gap_before_sec": 1.5,
+        "my_pit_lap": 16.4,
+        "race_progress": 19.2,
+        "race_quartile": 4.9,
+        "n_prior_pits": 2.2,
+        "driver_age": 1.1,
+        "is_street_circuit": 2.1,
+        "phy_diff": 1.9,
+        "weather_light_rain": 1.3,
+        "weather_heavy_rain": 1.6,
+        "circuit_pit_est": 1.5,
+        "my_team_off_est": 1.1,
+        "opp_team_off_est": 1.3,
+        "gain_est": 1.6,
+        "overtake_difficulty": 1.3
+      },
+      "RF": {
+        "auc": 0.6229311846689894,
+        "f1_best": 0.7224080267558528,
+        "thr": 0.4104328976480429,
+        "f1_at_05": 0.6753246753246753,
+        "cm": [
+          [
+            3,
+            79
+          ],
+          [
+            4,
+            108
+          ]
+        ],
+        "params": "{'max_depth': 3, 'max_features': 'sqrt', 'min_samples_leaf': 10}",
+        "cv_auc": 0.5871537105825031
+      },
+      "XGB": {
+        "auc": 0.5389808362369338,
+        "f1_best": 0.7320261437908496,
+        "thr": 0.40627622604370117,
+        "f1_at_05": 0.4235294117647059,
+        "cm": [
+          [
+            0,
+            82
+          ],
+          [
+            0,
+            112
+          ]
+        ],
+        "params": "{'learning_rate': 0.05, 'max_depth': 3, 'min_child_weight': 5, 'reg_alpha': 0, 'reg_lambda': 1}",
+        "cv_auc": 0.6336738583913507
+      },
+      "MLP": {
+        "auc": 0.4335801393728223,
+        "f1_best": 0.5774058577405857,
+        "thr": 0.4730103611946106,
+        "f1_at_05": 0.2962962962962963,
+        "cm": [
+          [
+            24,
+            58
+          ],
+          [
+            43,
+            69
+          ]
+        ],
+        "val_auc": 0.7443609022556391
+      },
+      "boundary": {
+        "RF_2022_23": 0.6229311846689894,
+        "RF_merged": 0.6675740418118468,
+        "LR_2022_23": 0.6425304878048781,
+        "LR_merged": 0.6333841463414634
+      },
+      "ablation": {
+        "LR_plus_collinear": 0.648,
+        "RF_plus_collinear": 0.601,
+        "LR_eb_const": 0.585,
+        "RF_eb_const": 0.554,
+        "RF_methodA": 0.622,
+        "LR_no_phy": 0.674,
+        "RF_no_phy": 0.645
+      },
+      "sc_diagnostic": {
+        "no_sc": {
+          "n": 163,
+          "auc": 0.632
+        },
+        "sc": {
+          "n": 31,
+          "auc": 0.393
+        }
+      }
+    }
+  }
+}

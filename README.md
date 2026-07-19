@@ -1,294 +1,147 @@
-# F1 Undercut Strategy Prediction Project
+# F1 Undercut Strategy Prediction (v2)
 
-本项目基于 Formula 1 历史比赛数据，构建用于分析和预测 undercut 策略效果的机器学习流程。项目从进站记录、圈速、比赛结果、车手、车队和赛道信息中提取特征，最终训练逻辑回归和随机森林模型，分别预测：
+预测车手**首次进站**能否对正前方车手完成 undercut(反超 / 缩小差距)。二分类、决策辅助定位:**只允许使用"进站决策那一刻"物理上已产生的信息**。
 
-- **综合成功**：包括反超成功，以及虽然没有反超但与前车差距缩小；
-- **反超成功**：只统计进站策略后实际完成对前车的反超。
+v2 是对 v1 管线的方法论重建,核心不是"做了个分类器",而是解决三个方法论问题:
 
-## 1. Project Structure
+1. **数据泄露的形式化修正** — 把每个特征按"决策时刻是否已发生"分类,黑名单特征只留作诊断;
+2. **era 自然实验** — 用 2022 地面效应规则变化检验数据边界该不该合并 2018–2021;
+3. **Empirical Bayes 统一框架** — 所有估计类特征(pit 时间、新胎收益、超车难度)统一为"往年先验 + 本场实时更新"的收缩估计,彻底消除全季聚合泄露。
+
+## 结果速览(2024 测试集,时序切分)
+
+| 模型 | 特征方式 | label_hard AUC | F1(最优阈值) | label_overall AUC |
+|---|---|---|---|---|
+| **RF(主力)** | B(prior/sample/n 三元组) | **0.788** | 0.640 | 0.623 |
+| LR | A(EB 收缩单值) | 0.731 | 0.584 | 0.643 |
+| MLP(PyTorch) | A | 0.724 | 0.618 | 0.434 |
+| XGB | B | 0.717 | 0.641 | 0.539 |
+
+- 训练 2022–2023(315 样本)→ 测试 2024(194 样本);全部调参、阈值搜索走**比赛级时序 CV**。
+- 合并 2018–2023(剔 2020)+ era 控制变量训练后:RF 0.788→**0.796**,LR 0.731→0.740(见 era 检验)。
+- 树模型 > MLP,符合小表格数据的预期(Grinsztajn 2022)。
+
+## 数据
+
+Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/results/pit_stops/lap_times)+ 两个补充表:
+
+- `circuit_data.csv` — circuit_type(street/traditional)、phy_diff;按大奖赛名称连接(含 São Paulo→Brazilian 等别名映射)
+- `safety_car_predictor.csv` — 逐场 weather、num_of_sc、num_of_vsc;作 SC 圈推断的闸门
+
+**数据边界**:2022–2024 为主(train 2022–23 / test 2024),2018/2019/2021 作 era 对照,2020 剔除(COVID)。最终数据集 `data/undercut_dataset_v2.csv`:916 样本(2022–24 共 509)。
+
+## W1:era 自然实验
+
+问题:2022 地面效应规则(设计目标就是改善跟车)是否改变超车模式,决定能否合并 2018–2021 数据。
+
+方法:取新旧两 era 都办过的 **23 条赛道**,逐场统计真实超车次数(成对位置交换;排除第 1–2 圈、进站导致的交换、SC 圈及重启后 2 圈——SC 圈由圈速中位数 >1.3× 基线推断,race 级 SC 计数作闸门),各 era 取赛道中位数,Wilcoxon signed-rank 配对单侧检验(H1: 新规则超车更多)。
+
+结果(`era_test.py`,`results/era_test_circuit_medians.csv`):
+
+- 中位超车数 27 → 34(**+25.9%**),15/23 条赛道上升
+- **p = 0.079**(排除 2021 sprint 周末 3 场后 p = 0.083)——方向明确但 **不显著**
+- 已知混杂:Albert Park / Yas Marina / Barcelona 在两 era 之间改过布局
+
+**决策(预注册规则)**:不显著 → 加 `is_ground_effect` 控制变量合并 2018–2024 训练。实证上合并确实略优(RF +0.008,LR +0.009 AUC),与检验结论自洽——这是偏差-方差在数据边界上的权衡:旧 era 分布略偏(era 检验的 +26% 方向性变化),但 +407 样本带来的方差收益更大。
+
+## W2:标签与泄露修正
+
+### 标签(结算点 Y = 对手首停圈)
+
+- `gap_before` = my_cum − opp_cum(我进站前一圈);`gap_after` 同理在 Y+2
+- `label_hard` = gap_after < 0(反超);`label_overall` = hard | gap_change < 0
+- **Y+5 双标签**:`label_sustained` = hard(Y2) & hard(Y5);`label_delayed` = ~hard(Y2) & hard(Y5)。Y+5 仅在退赛/DSQ/比赛结束时缺失(98.6% 可结算);SC 不排除(比赛固有部分)
+
+**Y+2 充分性检验**:delayed 仅占 Y+5 正例 **0.7%**(2/298),远低于 15% 阈值 → Y+2 单点结算充分;87.6%(296/338)的 Y+2 反超在 Y+5 仍保持。
+
+### 泄露黑名单(只作诊断,不进模型)
+
+`gap_after / gap_change`(即标签)、`pit_seconds`(实际进站耗时,决策时未发生)、自己的 `gain`(出站后圈速收益)、`num_dnfs`(赛后统计量)、`sc_in_window`(事后信息)。关键认知:**别人的 gain 是合法的**——比我早 ≥5 圈进站的车手,其出站后圈速在我决策时已发生。
+
+### Empirical Bayes 统一框架(`f1u/eb.py`)
+
+所有估计特征:`estimate = (n·sample_median + k·prior_median) / (n + k)`,聚合统一 IQR 清洗后中位数(1.5×IQR,样本 <4 跳过)。**先验只用往年数据**([year−3, year−1] 剔 2020),更新只用本场决策时刻前已发生的数据:
+
+| 特征 | 先验 | 本场更新 | 调优 k |
+|---|---|---|---|
+| circuit_pit | 往年该赛道全部进站 | 本场已完成进站 | 12 |
+| my/opp_team_off | 往年该队相对本场中位的偏移 | 本场该队已完成进站 | 10 |
+| gain | 往年同赛道首停 gain | 本场首停且 P+4 < 我进站圈的车手 | 8 |
+| overtake_difficulty | 往年该赛道超车次数中位数(SC 圈剔除) | 纯先验,不更新 | — |
+
+- **方式A**(LR/MLP):`tune_k()` 网格 + 时序 CV 调优后的收缩单值,只保留独立成分(circuit_pit_est / my_team_off_est / opp_team_off_est / gain_est / OD),不放 my/opp_pit_est 与 pit_time_diff 这类线性组合
+- **方式B**(RF/XGB):prior / sample / n 三元组共 13 列,模型自学何时信先验何时信本场样本
+
+`total_cost / net_advantage`(v1 特征)是已有特征的线性组合,直接删除,只保留成分。
+
+### 泄露量化(`quantify_leakage.py`)
+
+| 协议 | AUC(label_hard) |
+|---|---|
+| v2 干净特征 + 时序切分(2024 测试) | **0.788**(时序 CV 0.717) |
+| 加回 v1 式泄露特征 + 时序切分 | 0.787(时序 CV 0.738) |
+| v1 式:随机 5 折 + 泄露特征 | 0.779 ± 0.037 |
+| 随机 5 折 + 干净特征 | 0.755 ± 0.044 |
+
+诚实结论:在重建后的干净管线上,泄露特征的虚高主要体现在 **CV 环节(+0.021)** 与随机切分协议(随机折内 +0.024);决策时刻特征(尤其 gap_before)已携带大部分信号,补泄露特征对 2024 测试几乎无增益。v1 的问题更多是**协议级**(随机切分跨年混合 + 全季聚合特征)而非单列特征。
+
+## W3:模型、消融与诊断
+
+- **LR**:StandardScaler + L2,C 时序 CV 搜索;VIF 诊断(my_pit_lap 16.6 / race_progress 19.8 为已知共线对,其余 <5)
+- **RF(主力)**:max_depth/max_features/min_samples_leaf 网格,class_weight=balanced;最优 {depth=3, mf=0.5, leaf=5}
+- **XGB**:两阶段调参(树结构 → 正则 + 降 lr),early stopping 20,scale_pos_weight
+- **MLP**:d→64→32→1,BN+ReLU+Dropout(0.3),BCEWithLogitsLoss(pos_weight),标签平滑 0.05,梯度裁剪 1.0,验证集 = 训练集最后 3 场
+
+### 消融(2024 测试 AUC,label_hard / label_overall)
+
+| 消融 | LR | RF |
+|---|---|---|
+| 基线 | 0.731 / 0.643 | 0.788 / 0.623 |
+| ① 加回 total_cost & net_advantage | 0.730 / 0.648 | 0.790 / 0.601 |
+| ② EB 特征换常数 | 0.739 / **0.585** | 0.788 / **0.554** |
+| ③ RF 方式B → 方式A | — | 0.788 / 0.622 |
+| ④ 删 phy_diff | 0.742 / 0.674 | 0.784 / 0.645 |
+
+- **EB 特征的信息增量集中在 label_overall**(+0.058 LR / +0.069 RF):判断"能否缩小差距"需要 pit 时间/新胎收益的量化估计;而 label_hard 主要由 gap_before 决定(permutation importance 0.234,一档独大),EB 增量≈0
+- 共线组合加回后 LR/RF 都几乎不动 → 泄露修正后共线性问题已被成分化解决
+- phy_diff 可删(LR 上还略有提升),与预期一致(24/39 赛道都是 2,区分度低)
+- 方式B vs 方式A 在 RF 上打平 → 三元组的自适应混合在此样本量下未体现优势
+
+### SC 分组诊断(RF,事后诊断)
+
+| 窗口内有 SC | n | label_hard AUC |
+|---|---|---|
+| 无 | 163 | **0.822** |
+| 有 | 31 | 0.493 |
+
+安全车把 undercut 结算变成近似抛硬币——这正是 `sc_in_window` 必须排除在特征外的原因(事后信息),也界定了该问题的可预测性上限。
+
+### SHAP
+
+最优 RF(方式B)上运行:`plots/v2_rf_shap_summary.png` / `v2_rf_shap_bar.png`;PR 曲线 `plots/v2_pr_curves_*.png`。gap_before 主导,其后为 circuit_pit_prior、车队偏移先验——方式B下模型主要在信先验,与小样本下收缩估计的预期一致。
+
+## 复现
+
+```bash
+python era_test.py           # W1: era 检验 (results/era_test_*.csv)
+python build_dataset.py      # W2: data/undercut_dataset_v2.csv (916×45)
+python run_models.py         # W3: results/model_comparison.json + plots/
+python quantify_leakage.py   # 泄露量化对照
+```
 
 ```text
-F1/
-├── analysis.py                    # 数据加载、清洗、特征工程和最终数据集构建
-├── logistic_regression_model.py   # 逻辑回归模型训练、评估和 SHAP 解释
-├── random_forest_model.py         # 随机森林模型训练、评估和 SHAP 解释
-├── data/                          # 原始 CSV 数据和部分输出图像
-│   ├── races.csv
-│   ├── drivers.csv
-│   ├── constructors.csv
-│   ├── pit_stops.csv
-│   ├── lap_times.csv
-│   ├── results.csv
-│   └── circuits.csv
-└── plots/                         # 模型生成的 SHAP 图像
+f1u/
+├── common.py     # 数据加载、SC 圈推断、超车计数、累计圈速
+├── eb.py         # Empirical Bayes 收缩框架
+└── modeling.py   # 特征集定义、时序 CV、tune_k、指标
 ```
 
-`analysis.py` 会自动在常见路径中查找 CSV 文件，例如当前目录下的 `data/`、`F1/data/` 或 `F1/data/archive/`。因此，只要数据文件位于这些目录之一，通常不需要手动修改路径。
-
-## 2. Data Sources
-
-项目主要使用以下 CSV 文件：
-
-| File | Purpose |
-|---|---|
-| `races.csv` | 比赛年份、赛道、总圈数等信息 |
-| `drivers.csv` | 车手基础信息，用于计算年龄等特征 |
-| `constructors.csv` | 车队信息 |
-| `pit_stops.csv` | 进站圈数、进站时长等核心数据 |
-| `lap_times.csv` | 每位车手每圈用时与名次 |
-| `results.csv` | 比赛结果、发车位、车队 ID 等信息 |
-| `circuits.csv` | 赛道名称和赛道 ID |
-
-## 3. Main Workflow
-
-### 3.1 Data Loading and Cleaning
-
-`analysis.py` 首先加载项目所需的 CSV 文件，并对 `pit_stops.csv` 进行清洗：
-
-1. 将 `milliseconds` 转换为数值型；
-2. 新增 `seconds` 列；
-3. 删除无效进站时间；
-4. 使用 IQR 方法去除异常进站时间；
-5. 对进站时间生成 Z-score 标准化列。
-
-清洗后的数据会保存为：
-
-```python
-data['pit_stops_clean']
-```
-
-### 3.2 2024 Season Dataset Construction
-
-项目进一步构建 2024 赛季的增强数据集，将进站数据与比赛、车手、车队和赛道信息合并，形成：
-
-```python
-data['enhanced_2024']
-```
-
-该数据集用于后续计算赛道平均进站时间、车队平均进站时间等特征。
-
-### 3.3 First Pit Stop Extraction
-
-项目以每位车手在每场比赛中的第一次进站为分析对象。主要步骤包括：
-
-1. 选取每位车手每场比赛的首次进站；
-2. 找到进站前一圈；
-3. 根据 `lap_times.csv` 计算该车手在进站前一圈的累计用时；
-4. 找到该圈位于其前方的车手；
-5. 计算与前车的时间差。
-
-核心中间数据包括：
-
-```python
-data['first_pit_df']
-data['first_pit_with_cum_before']
-data['first_pit_with_gap']
-```
-
-### 3.4 Undercut Candidate Selection
-
-本项目将 undercut candidate 定义为：
-
-> 当前车手比目标对手更早进站。
-
-也就是说，若当前车手的首次进站圈数小于前车的首次进站圈数，则该记录会被保留为 undercut 候选样本。
-
-对应输出为：
-
-```python
-data['first_pit_undercut_candidates']
-```
-
-### 3.5 Outcome Definition
-
-项目在对手进站后两圈观察双方累计用时和位置变化，并构造两个标签：
-
-| Label | Meaning |
-|---|---|
-| `label_overall` | 综合成功：反超成功，或没有反超但差距缩小 |
-| `label_hard` | 反超成功：只统计实际完成反超的情况 |
-
-其中：
-
-- `hard_success = 1` 表示进站策略后当前车手累计用时小于对手，即完成反超；
-- `soft_success = 1` 表示没有完成反超，但 `gap_after < gap_before`，即与前车差距缩小；
-- `label_overall = 1` 表示 `hard_success` 或 `soft_success` 至少一个成立；
-- `label_hard = 1` 只表示 `hard_success` 成立。
-
-### 3.6 Feature Engineering
-
-最终机器学习数据集保存为：
-
-```python
-data['undercut_dataset']
-```
-
-主要特征包括：
-
-| Feature | Meaning |
-|---|---|
-| `gap_before_sec` | 进站前与对手的时间差 |
-| `position_in` | 进站前一圈的当前名次 |
-| `race_progress` | 进站发生时的比赛进度 |
-| `driver_age` | 车手年龄 |
-| `circuit_avg_pit_sec` | 对应赛道的平均进站时间 |
-| `team_avg_pit_sec` | 对应车队的平均进站时间 |
-| `gain_est_sec` | 估计的新胎收益 |
-| `net_advantage_sec` | 估计收益与进站前差距之间的相对优势 |
-| `overtake_difficulty` | 赛道超车难度，基于历史位置变化估计 |
-
-## 4. Model Training
-
-项目包含两个模型脚本。
-
-### 4.1 Logistic Regression
-
-运行：
-
-```bash
-python logistic_regression_model.py
-```
-
-该脚本会：
-
-1. 导入 `analysis.py` 生成的 `undercut_dataset`；
-2. 分别训练 `label_overall` 和 `label_hard` 两个逻辑回归模型；
-3. 使用 `StandardScaler` 对特征做 Z-score 标准化；
-4. 输出 Accuracy、Precision、Recall、F1、ROC AUC；
-5. 计算 F1 最优阈值和 Youden J 最优阈值；
-6. 输出混淆矩阵和分类报告；
-7. 使用 SHAP 生成模型解释图。
-
-逻辑回归使用的主要特征为：
-
-```python
-[
-    'gap_before_sec',
-    'circuit_avg_pit_sec',
-    'position_in',
-    'race_progress',
-    'team_avg_pit_sec',
-    'driver_age',
-    'gain_est_sec',
-    'overtake_difficulty'
-]
-```
-
-### 4.2 Random Forest
-
-运行：
-
-```bash
-python random_forest_model.py
-```
-
-该脚本会：
-
-1. 导入 `analysis.py` 生成的 `undercut_dataset`；
-2. 分别训练 `label_overall` 和 `label_hard` 两个随机森林模型；
-3. 输出 Accuracy、Precision、F1、ROC AUC；
-4. 输出分类报告和混淆矩阵；
-5. 输出特征重要性；
-6. 使用 SHAP 生成模型解释图。
-
-随机森林对两个标签使用了不同的特征组合：
-
-```python
-# label_overall
-[
-    'gap_before_sec',
-    'circuit_avg_pit_sec',
-    'position_in',
-    'team_avg_pit_sec',
-    'driver_age',
-    'overtake_difficulty'
-]
-
-# label_hard
-[
-    'gap_before_sec',
-    'circuit_avg_pit_sec',
-    'position_in',
-    'race_progress',
-    'team_avg_pit_sec',
-    'overtake_difficulty'
-]
-```
-
-## 5. Outputs
-
-运行脚本后，项目会生成以下输出：
-
-| Output | Description |
-|---|---|
-| Console logs | 数据清洗、样本量、标签分布、模型指标等信息 |
-| `data['undercut_dataset']` | 最终用于机器学习的 DataFrame |
-| `data/gap_pre_boxplot.png` | 进站前与前车时间差的箱线图 |
-| `plots/lr_label_overall_shap_summary.png` | 逻辑回归综合成功模型 SHAP summary plot |
-| `plots/lr_label_overall_shap_bar.png` | 逻辑回归综合成功模型 SHAP bar plot |
-| `plots/lr_label_hard_shap_summary.png` | 逻辑回归反超成功模型 SHAP summary plot |
-| `plots/lr_label_hard_shap_bar.png` | 逻辑回归反超成功模型 SHAP bar plot |
-| `plots/rf_label_overall_shap_summary.png` | 随机森林综合成功模型 SHAP summary plot |
-| `plots/rf_label_overall_shap_bar.png` | 随机森林综合成功模型 SHAP bar plot |
-| `plots/rf_label_hard_shap_summary.png` | 随机森林反超成功模型 SHAP summary plot |
-| `plots/rf_label_hard_shap_bar.png` | 随机森林反超成功模型 SHAP bar plot |
-
-## 6. Installation
-
-建议使用 Python 3.10 或以上版本。
-
-安装依赖：
-
-```bash
-pip install pandas numpy matplotlib scikit-learn shap
-```
-
-如果使用虚拟环境：
-
-```bash
-python -m venv .venv
-source .venv/bin/activate      # macOS / Linux
-# .venv\Scripts\activate       # Windows
-pip install pandas numpy matplotlib scikit-learn shap
-```
-
-## 7. How to Run
-
-推荐运行顺序：
-
-```bash
-python analysis.py
-python logistic_regression_model.py
-python random_forest_model.py
-```
-
-也可以直接运行模型脚本，因为两个模型脚本都会导入 `analysis.py`，并自动触发数据构建流程。
-
-## 8. Key Concepts
-
-### Undercut
-
-Undercut 指车手比前方对手更早进站，希望通过新胎速度优势在对手进站后完成反超，或至少缩小时间差。
-
-### 综合成功
-
-综合成功包括两类结果：
-
-1. 当前车手在对手进站后完成反超；
-2. 当前车手虽然没有反超，但与对手之间的时间差缩小。
-
-### 反超成功
-
-反超成功只统计更严格的结果：当前车手在策略窗口后实际领先对手。
-
-### Net Advantage
-
-`net_advantage_sec` 用于估计 undercut 的相对收益。它将新胎带来的潜在圈速收益与进站前时间差进行比较，用于衡量该次提前进站是否具备策略优势。
-
-## 9. Notes
-
-- 当前项目主要分析 2024 赛季数据。
-- `label_overall` 和 `label_hard` 是两个不同难度的预测任务，前者口径更宽，后者口径更严格。
-- 逻辑回归模型更便于解释特征方向，随机森林模型更适合捕捉非线性关系。
-- SHAP 图用于辅助解释模型如何使用各项策略特征进行预测。
-- 数据量较小时，模型指标可能受到训练/测试划分和标签分布影响，建议在论文或报告中结合样本量说明结果。
+v1 遗留脚本(`analysis.py`、`logistic_regression_model.py`、`random_forest_model.py` 等)保留作对照,不再维护。
+
+## 简历数字(可直接引用)
+
+- 916 个 undercut 决策样本(2018–2024,严格决策时刻特征),RF 在 2024 完整赛季外推测试 AUC **0.788**(合并 era 控制后 0.796)
+- 形式化泄露修正:识别并移除 5 类事后特征,证明 v1 虚高主要来自随机切分协议(时序 CV 虚高 +0.021)
+- era 自然实验:23 条配对赛道,新规则超车中位数 +25.9%,Wilcoxon p=0.079 → 按预注册规则合并数据 + era 控制变量,AUC +0.008
+- EB 收缩框架:消融证明其信息增量集中在"缩小差距"标签(AUC +0.06~0.07)
+- SC 诊断:无 SC 窗口 AUC 0.822 vs 有 SC 0.493,量化问题的不可约噪声
