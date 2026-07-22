@@ -69,6 +69,23 @@ def compute_first_stop_gains(lap_ms: dict, first_pits: pd.DataFrame) -> pd.DataF
     return pd.DataFrame(rows, columns=["raceId", "driverId", "pit_lap", "gain_ms"])
 
 
+def pre_stop_dynamics(series: pd.Series, pit_lap: int) -> dict:
+    """Return features observable before the pit lap only (P-5 through P-1)."""
+    recent = series.reindex(range(pit_lap - 3, pit_lap)).dropna()
+    longer = series.reindex(range(pit_lap - 5, pit_lap)).dropna()
+    pace = float(recent.median() / 1000) if len(recent) else np.nan
+    if len(longer) >= 3:
+        slope = float(np.polyfit(longer.index.to_numpy(), longer.to_numpy(), 1)[0] / 1000)
+    else:
+        slope = np.nan
+    previous = series.reindex(range(pit_lap - 4, pit_lap - 1)).dropna()
+    last = series.get(pit_lap - 1, np.nan)
+    anomaly = int(pd.notna(last) and len(previous) >= 2 and
+                  last > 1.15 * previous.median())
+    return {"pace_sec": pace, "degradation_sec_per_lap": slope,
+            "pre_pit_anomaly": anomaly}
+
+
 def main():
     data = load_data()
     races = data["races"]
@@ -231,6 +248,8 @@ def main():
             od = od_prior.get((year, cid), global_od_prior[year])
             n_prior_pits = int((first_laps < P).sum())
             ctype = cd_ix["circuit_type"].get(mrow.gp_name, np.nan)
+            my_dyn = pre_stop_dynamics(lap_ms[(rid, did)], P)
+            opp_dyn = pre_stop_dynamics(lap_ms[(rid, opp)], P)
             rows.append(dict(
                 raceId=rid, year=year, round=mrow.round, circuitId=cid,
                 gp_name=mrow.gp_name, driverId=did, teamId=my_team,
@@ -254,6 +273,15 @@ def main():
                 phy_diff=cd_ix["phy_diff"].get(mrow.gp_name, np.nan),
                 race_weather=mrow.weather if pd.notna(mrow.weather) else "dry",
                 is_ground_effect=int(year >= 2022),
+                # Decision-time dynamics: P-5 through P-1 only.
+                my_recent_pace_sec=my_dyn["pace_sec"],
+                opp_recent_pace_sec=opp_dyn["pace_sec"],
+                pre_pace_diff_sec=my_dyn["pace_sec"] - opp_dyn["pace_sec"],
+                my_degradation_sec_per_lap=my_dyn["degradation_sec_per_lap"],
+                opp_degradation_sec_per_lap=opp_dyn["degradation_sec_per_lap"],
+                pre_degradation_diff_sec_per_lap=(
+                    my_dyn["degradation_sec_per_lap"] - opp_dyn["degradation_sec_per_lap"]),
+                pre_pit_anomaly=my_dyn["pre_pit_anomaly"],
                 # EB 组件 (秒 / gain 为 ms→秒)
                 circuit_pit_prior=circuit_pit_prior.get((year, cid), global_pit_prior[year]),
                 circuit_pit_sample=cp_sample, circuit_pit_n=cp_n,
@@ -276,7 +304,7 @@ def main():
     df = df[df["gap_before_sec"] <= upper].reset_index(drop=True)
     print(f"gap_before 离群剔除: 阈值 {upper:.1f}s (2022-23 IQR), 剔除 {n0 - len(df)} 行")
 
-    out = Path("data/undercut_dataset_v2.csv")
+    out = Path("data/undercut_dataset_v3.csv")
     df.to_csv(out, index=False)
     print(f"已保存 {out}: {df.shape}")
     for yrs, tag in [([2022, 2023, 2024], "2022-24"), (MODEL_YEARS, "全部")]:
