@@ -219,6 +219,9 @@ def main():
             hard = int(g_af < 0)
             overall = int(hard or (g_af - gap_before) < 0)
             hard5 = int(g_a5 < 0) if pd.notna(g_a5) else np.nan
+            # This is observable at the decision point, unlike SC/VSC that
+            # begins later in the settlement window.
+            sc_at_decision = int(bool(sc_laps.get(rid, set()) & {P - 1, P}))
             sc_win = int(bool(sc_laps.get(rid, set())
                               & set(range(P, min(Y + 5, tl or Y + 5) + 1))))
 
@@ -262,7 +265,8 @@ def main():
                 # 诊断 (泄露黑名单, 不进模型)
                 gap_after_sec=g_af / 1000, gap_change_sec=(g_af - gap_before) / 1000,
                 gap_after5_sec=g_a5 / 1000 if pd.notna(g_a5) else np.nan,
-                pit_seconds=prow.seconds, sc_in_window=sc_win,
+                pit_seconds=prow.seconds, sc_at_decision=sc_at_decision,
+                sc_in_window=sc_win,
                 # 基础特征
                 position_in=float(my_pos), gap_before_sec=gap_before / 1000,
                 my_pit_lap=P, total_laps=tl, race_progress=P / tl,
@@ -296,6 +300,9 @@ def main():
             ))
 
     df = pd.DataFrame(rows)
+    n_sc_decision = int(df["sc_at_decision"].sum())
+    df = df[df["sc_at_decision"] == 0].reset_index(drop=True)
+    print(f"剔除决策时检测到 SC/VSC 的进站: {n_sc_decision} 行")
     # gap_before 离群剔除: 阈值只在 2022-23 上估计, 应用到全部 (避免测试信息回流)
     tr = df[df["year"].isin([2022, 2023])]["gap_before_sec"]
     q1, q3 = tr.quantile(0.25), tr.quantile(0.75)
