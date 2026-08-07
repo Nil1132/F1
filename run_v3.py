@@ -62,6 +62,21 @@ def race_bootstrap_auc(df, y, p, draws=500, seed=SEED):
     return [round(float(v), 4) for v in np.quantile(values, [0.025, 0.975])]
 
 
+def race_bootstrap_auc_difference(df, y, left, right, draws=500, seed=SEED):
+    """Race-cluster bootstrap CI for the paired AUC(left) - AUC(right)."""
+    rng = np.random.default_rng(seed)
+    races = df["raceId"].unique()
+    values = []
+    for _ in range(draws):
+        chosen = rng.choice(races, len(races), replace=True)
+        idx = np.concatenate([np.flatnonzero(df["raceId"].to_numpy() == r)
+                              for r in chosen])
+        if np.unique(y[idx]).size == 2:
+            values.append(roc_auc_score(y[idx], left[idx]) -
+                          roc_auc_score(y[idx], right[idx]))
+    return [round(float(v), 4) for v in np.quantile(values, [0.025, 0.975])]
+
+
 def race_bootstrap_rate_difference(df, threshold=3.0, draws=1000, seed=SEED):
     """Cluster bootstrap CI for P(success | gap<=t) - P(success | gap>t)."""
     rng = np.random.default_rng(seed)
@@ -130,11 +145,20 @@ def _torch_arrays(train, test, features):
             scale.transform(imp.transform(test[features])).astype("float32"))
 
 
-def _mlp_fit_predict(x_train, y_train, x_test, epochs, seed):
+def _mlp_fit_predict(x_train, y_train, x_test, epochs, seed, architecture):
     import torch
     import torch.nn as nn
     torch.manual_seed(seed)
-    model = nn.Sequential(nn.Linear(x_train.shape[1], 16), nn.ReLU(), nn.Linear(16, 1))
+    if architecture == "small":
+        model = nn.Sequential(
+            nn.Linear(x_train.shape[1], 16), nn.ReLU(), nn.Linear(16, 1))
+    elif architecture == "complex":
+        model = nn.Sequential(
+            nn.Linear(x_train.shape[1], 64), nn.BatchNorm1d(64), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(64, 32), nn.BatchNorm1d(32), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(32, 1))
+    else:
+        raise ValueError(f"Unknown MLP architecture: {architecture}")
     positives = max(float(y_train.sum()), 1.0)
     weight = torch.tensor([(len(y_train) - positives) / positives])
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=weight)
@@ -148,7 +172,7 @@ def _mlp_fit_predict(x_train, y_train, x_test, epochs, seed):
         return torch.sigmoid(model(torch.tensor(x_test)).squeeze(1)).numpy()
 
 
-def mlp_predict(train, test, features, label, seeds=(42, 43, 44, 45, 46)):
+def mlp_predict(train, test, features, label, architecture, seeds=(42, 43, 44, 45, 46)):
     """Select epoch on a time-valid block, then refit every seed on all data."""
     tr_idx, va_idx = latest_race_split(train)
     x_inner, x_valid = _torch_arrays(train.loc[tr_idx], train.loc[va_idx], features)
@@ -157,13 +181,13 @@ def mlp_predict(train, test, features, label, seeds=(42, 43, 44, 45, 46)):
     candidates = [25, 50, 100, 150]
     scores = []
     for epoch in candidates:
-        pred = np.mean([_mlp_fit_predict(x_inner, y_inner, x_valid, epoch, seed)
+        pred = np.mean([_mlp_fit_predict(x_inner, y_inner, x_valid, epoch, seed, architecture)
                         for seed in seeds], axis=0)
         scores.append(roc_auc_score(y_valid, pred))
     epochs = candidates[int(np.argmax(scores))]
     x_full, x_test = _torch_arrays(train, test, features)
     y_full = train[label].to_numpy()
-    return np.mean([_mlp_fit_predict(x_full, y_full, x_test, epochs, seed)
+    return np.mean([_mlp_fit_predict(x_full, y_full, x_test, epochs, seed, architecture)
                     for seed in seeds], axis=0), epochs
 
 
@@ -173,7 +197,10 @@ def predict_all(train, test, features):
         "RF": rf_predict(train, test, features, LABEL),
         "XGB": xgb_predict(train, test, features, LABEL),
     }
-    output["MLP"], output["MLP_epochs"] = mlp_predict(train, test, features, LABEL)
+    output["MLP_small"], output["MLP_small_epochs"] = mlp_predict(
+        train, test, features, LABEL, "small")
+    output["MLP_complex"], output["MLP_complex_epochs"] = mlp_predict(
+        train, test, features, LABEL, "complex")
     return output
 
 
@@ -182,12 +209,22 @@ def report_block(train, test, tag):
     y = test[LABEL].to_numpy()
     result = {"train_years": sorted(train.year.unique().tolist()),
               "test_year": int(test.year.iloc[0]), "models": {}}
-    for name in ["LR", "RF", "XGB", "MLP"]:
+    for name in ["LR", "RF", "XGB", "MLP_small", "MLP_complex"]:
         p = predictions[name]
         row = metric_dict(y, p)
         row["auc_ci_race_bootstrap"] = race_bootstrap_auc(test, y, p)
         result["models"][name] = row
-    result["mlp_epochs"] = int(predictions["MLP_epochs"])
+    result["mlp_epochs"] = {
+        "small": int(predictions["MLP_small_epochs"]),
+        "complex": int(predictions["MLP_complex_epochs"]),
+    }
+    result["mlp_comparison"] = {
+        "complex_minus_small_auc": round(float(
+            roc_auc_score(y, predictions["MLP_complex"]) -
+            roc_auc_score(y, predictions["MLP_small"])), 4),
+        "complex_minus_small_auc_ci_race_bootstrap": race_bootstrap_auc_difference(
+            test, y, predictions["MLP_complex"], predictions["MLP_small"]),
+    }
 
     # Does gap explain the model?  These are the requested conditional analyses.
     rf_full = predictions["RF"]
