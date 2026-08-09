@@ -54,7 +54,7 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 **Y+2 充分性检验**:delayed 仅占 Y+5 正例 **0.7%**(2/298),远低于 15% 阈值 → Y+2 单点结算充分;87.6%(296/338)的 Y+2 反超在 Y+5 仍保持。
 
-### 泄露黑名单(只作诊断,不进模型)
+### 泄露黑名单
 
 `gap_after / gap_change`(即标签)、`pit_seconds`(实际进站耗时,决策时未发生)、自己的 `gain`(出站后圈速收益)、`num_dnfs`(赛后统计量)、`sc_in_window`(事后信息)。关键认知:**别人的 gain 是合法的**——比我早 ≥5 圈进站的车手,其出站后圈速在我决策时已发生。
 
