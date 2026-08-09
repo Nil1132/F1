@@ -1,4 +1,4 @@
-# F1 Undercut Strategy Prediction (v2)
+# F1 Undercut Strategy Prediction (v3)
 
 > v3 实现说明：`build_dataset.py` 现在会独立生成
 > `data/undercut_dataset_v3.csv`；v3 的实验入口为 `run_v3.py`。
@@ -6,8 +6,7 @@
 
 ## v3：条件可行性分析
 
-v3 保持原始任务边界：预测**已经发生的**首次 undercut 的结果。不推荐车队
-是否应当 undercut，因此不对未发生的 overcut 或继续留场结果作因果推断。
+v3 保持原始任务边界：预测**已经发生的**首次 undercut 的结果。不推荐车队是否应当 undercut，因此不对未发生的 overcut 或继续留场结果作因果推断。
 
 ### 无泄露新增特征
 
@@ -17,14 +16,9 @@ v3 保持原始任务边界：预测**已经发生的**首次 undercut 的结果
 - 双方最近五圈的圈速退化斜率及其差值；
 - 可在进站前观察到的异常慢圈标记（最后一圈超过此前圈速中位数的 1.15 倍）。
 
-实际进站耗时、自己的出站后 gain、对手未来进站圈，以及结算窗口内的
-SC/VSC 信息仍不作为特征。`pre_pit_anomaly` 也用于正常窗口的敏感性报告，
-但不被宣称为所有被迫进站的完整识别规则。
+实际进站耗时、自己的出站后 gain、对手未来进站圈，以及结算窗口内的 SC/VSC 信息仍不作为特征。`pre_pit_anomaly` 也用于正常窗口的敏感性报告，但不被宣称为所有被迫进站的完整识别规则。
 
-为聚焦正常比赛中的主动 undercut，v3 剔除决策时已经检测到 SC/VSC 的进站
-（P−1 或 P 圈）。这不同于结算窗口内后续发生的 SC/VSC：后者在决策时未知，
-不能用于训练时过滤，只保留为事后可预测性诊断。现有数据没有逐圈官方 VSC 状态，
-因此该过滤仅覆盖由圈速与赛级闸门检测到的 SC/VSC 区间。
+为聚焦正常比赛中的主动 undercut，v3 剔除决策时已经检测到 SC/VSC 的进站（P−1 或 P 圈）。这不同于结算窗口内后续发生的 SC/VSC：后者在决策时未知，不能用于训练时过滤，只保留为事后可预测性诊断。现有数据没有逐圈官方 VSC 状态，因此该过滤仅覆盖由圈速与赛级闸门检测到的 SC/VSC 区间。
 
 ### 开发期与最终评估协议
 
@@ -36,15 +30,9 @@ SC/VSC 信息仍不作为特征。`pre_pit_anomaly` 也用于正常窗口的敏�
 | 2023 | 2018、2019、2021、2022 |
 | 2024 | 2024 年之前的全部数据 |
 
-所有模型使用同一特征集合。XGB 在训练集最后一个时间有效区块上选择树数，
-随后以完整外层训练集重新拟合；紧凑 MLP 以同样方式选择训练轮数、以完整训练集
-重训，并平均五个随机种子。报告包含 ROC-AUC、PR-AUC、Brier score 和以比赛为
-聚类单位的 bootstrap AUC 区间。
+所有模型使用同一特征集合。XGB 在训练集最后一个时间有效区块上选择树数，随后以完整外层训练集重新拟合。v3 同时比较小型 MLP（d→16→1）和复杂 MLP（d→64→32→1，含 BatchNorm 与  Dropout）；两者均在最后一个时间有效区块上选择训练轮数，再以完整训练集重训并平均五个随机种子。报告包含 ROC-AUC、PR-AUC、Brier score、以比赛为聚类单位的 bootstrap AUC 区间，以及两个 MLP 的配对 AUC差值区间。
 
-当前 v3 结果（`results/v3_report.json`）中，RF 在 2024 的点估计最佳
-（AUC 0.796；比赛级 bootstrap 95% CI 0.688–0.861），XGB 为 0.776
-（0.675–0.847）。区间重叠，因此 v3 不宣称 RF 显著优于 XGB。由于 v2 已经
-查看过 2024 结果，它应表述为时间外推评估，而非新的、未接触的锁箱测试。
+当前 v3 结果（`results/v3_report.json`）中，RF 在 2024 的点估计最佳（AUC 0.8209；比赛级 bootstrap 95% CI 0.7338–0.8817），XGB 为 0.7893（0.7045–0.8560）。区间重叠，因此 v3 不宣称 RF 显著优于 XGB。复杂 MLP 在 2024 的 AUC 为 0.7323，小型 MLP 为 0.7029；配对差值为 0.0294（95% CI −0.0157–0.0701），且三个外层测试年的差值区间均跨 0，因此没有证据表明复杂架构稳定优于小型架构。由于 v2 已经查看过 2024 结果，它应表述为时间外推评估，而非新的、未接触的锁箱测试。
 
 ### 3 秒假设
 
@@ -52,11 +40,7 @@ v3 预先指定的假设以已发生 undercut 为条件：
 
 > `gap_before_sec <= 3` 的样本，其 Y+2 hard-success 率高于车距超过 3 秒的样本。
 
-报告提供 2.0 / 2.5 / 3.0 / 3.5 秒的敏感性行，以及 3 秒成功率差的比赛级
-bootstrap CI。2018–2024 总体差异为正（95% CI 0.288–0.422），支持它是一个
-可行窗口，而非唯一最优的不连续阈值。v3 还会在 ≤3 秒子集内重新训练 RF，并报告
-移除 `gap_before_sec` 的消融，以检验在控制基本车距约束后，赛前圈速与先验信息的
-额外价值。
+报告提供 2.0 / 2.5 / 3.0 / 3.5 秒的敏感性行，以及 3 秒成功率差的比赛级bootstrap CI。2018–2024 总体差异为正（95% CI 0.2963–0.4153），支持它是一个可行窗口，而非唯一最优的不连续阈值。v3 还会在 ≤3 秒子集内重新训练 RF，并报告移除 `gap_before_sec` 的消融，以检验在控制基本车距约束后，赛前圈速与先验信息的额外价值。
 
 运行 v3：
 
@@ -64,6 +48,15 @@ bootstrap CI。2018–2024 总体差异为正（95% CI 0.288–0.422），支持
 python build_dataset.py
 python run_v3.py
 ```
+
+### 总结
+
+- v3 数据集包含 867 个 undercut 决策样本（2018–2024），其中 2024 时间外推测试集为 186 个样本。
+- RF 在 2024 的 ROC-AUC 为 **0.8209**（比赛级 bootstrap 95% CI 0.7338–0.8817），XGB 为 0.7893（0.7045–0.8560）；区间重叠，因此不宣称 RF 显著优于 XGB。
+- 复杂 MLP 在 2024 的 AUC 为 0.7323，小型 MLP 为 0.7029；配对差值的 95% CI 为 −0.0157–0.0701，三个外层测试年的区间均跨 0，没有证据表明复杂架构稳定更优。
+- 3 秒可行窗口的 2018–2024 成功率差为正（比赛级 bootstrap 95% CI 0.2963–0.4153）；该结果支持 3 秒是可行窗口，但不支持把它解释为唯一最优的硬阈值。
+
+## v2：历史方法与结果
 
 预测车手**首次进站**能否对正前方车手完成 undercut(反超 / 缩小差距)。二分类、决策辅助定位:**只允许使用"进站决策那一刻"物理上已产生的信息**。
 
@@ -73,7 +66,7 @@ v2 是对 v1 管线的方法论重建,核心不是"做了个分类器",而是解
 2. **era 自然实验** — 用 2022 地面效应规则变化检验数据边界该不该合并 2018–2021;
 3. **Empirical Bayes 统一框架** — 所有估计类特征(pit 时间、新胎收益、超车难度)统一为"往年先验 + 本场实时更新"的收缩估计,彻底消除全季聚合泄露。
 
-## 结果速览(2024 测试集,时序切分)
+### 结果速览(2024 测试集,时序切分)
 
 | 模型 | 特征方式 | label_hard AUC | F1(最优阈值) | label_overall AUC |
 |---|---|---|---|---|
@@ -82,11 +75,11 @@ v2 是对 v1 管线的方法论重建,核心不是"做了个分类器",而是解
 | MLP(PyTorch) | A | 0.724 | 0.618 | 0.434 |
 | XGB | B | 0.717 | 0.641 | 0.539 |
 
-- 训练 2022–2023(315 样本)→ 测试 2024(194 样本);全部调参、阈值搜索走**比赛级时序 CV**。
+- 训练 2022–2023(315 样本)→ 测试 2024(194 样本);LR、RF、XGB 的调参和阈值搜索走**比赛级时序 CV**，MLP 使用训练集最后 3 场作时间有效验证集。
 - 合并 2018–2023(剔 2020)+ era 控制变量训练后:RF 0.788→**0.796**,LR 0.731→0.740(见 era 检验)。
 - 树模型 > MLP,符合小表格数据的预期(Grinsztajn 2022)。
 
-## 数据
+### 数据
 
 Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/results/pit_stops/lap_times)+ 两个补充表:
 
@@ -95,7 +88,7 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 **数据边界**:2022–2024 为主(train 2022–23 / test 2024),2018/2019/2021 作 era 对照,2020 剔除(COVID)。最终数据集 `data/undercut_dataset_v2.csv`:916 样本(2022–24 共 509)。
 
-## W1:era 自然实验
+### W1:era 自然实验
 
 问题:2022 地面效应规则(设计目标就是改善跟车)是否改变超车模式,决定能否合并 2018–2021 数据。
 
@@ -109,9 +102,9 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 **决策(预注册规则)**:不显著 → 加 `is_ground_effect` 控制变量合并 2018–2024 训练。实证上合并确实略优(RF +0.008,LR +0.009 AUC),与检验结论自洽——这是偏差-方差在数据边界上的权衡:旧 era 分布略偏(era 检验的 +26% 方向性变化),但 +407 样本带来的方差收益更大。
 
-## W2:标签与泄露修正
+### W2:标签与泄露修正
 
-### 标签(结算点 Y = 对手首停圈)
+#### 标签(结算点 Y = 对手首停圈)
 
 - `gap_before` = my_cum − opp_cum(我进站前一圈);`gap_after` 同理在 Y+2
 - `label_hard` = gap_after < 0(反超);`label_overall` = hard | gap_change < 0
@@ -119,11 +112,11 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 **Y+2 充分性检验**:delayed 仅占 Y+5 正例 **0.7%**(2/298),远低于 15% 阈值 → Y+2 单点结算充分;87.6%(296/338)的 Y+2 反超在 Y+5 仍保持。
 
-### 泄露黑名单(只作诊断,不进模型)
+#### 泄露黑名单
 
 `gap_after / gap_change`(即标签)、`pit_seconds`(实际进站耗时,决策时未发生)、自己的 `gain`(出站后圈速收益)、`num_dnfs`(赛后统计量)、`sc_in_window`(事后信息)。关键认知:**别人的 gain 是合法的**——比我早 ≥5 圈进站的车手,其出站后圈速在我决策时已发生。
 
-### Empirical Bayes 统一框架(`f1u/eb.py`)
+#### Empirical Bayes 统一框架(`f1u/eb.py`)
 
 所有估计特征:`estimate = (n·sample_median + k·prior_median) / (n + k)`,聚合统一 IQR 清洗后中位数(1.5×IQR,样本 <4 跳过)。**先验只用往年数据**([year−3, year−1] 剔 2020),更新只用本场决策时刻前已发生的数据:
 
@@ -139,7 +132,7 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 `total_cost / net_advantage`(v1 特征)是已有特征的线性组合,直接删除,只保留成分。
 
-### 泄露量化(`quantify_leakage.py`)
+#### 泄露量化(`quantify_leakage.py`)
 
 | 协议 | AUC(label_hard) |
 |---|---|
@@ -150,14 +143,14 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 诚实结论:在重建后的干净管线上,泄露特征的虚高主要体现在 **CV 环节(+0.021)** 与随机切分协议(随机折内 +0.024);决策时刻特征(尤其 gap_before)已携带大部分信号,补泄露特征对 2024 测试几乎无增益。v1 的问题更多是**协议级**(随机切分跨年混合 + 全季聚合特征)而非单列特征。
 
-## W3:模型、消融与诊断
+### W3:模型、消融与诊断
 
 - **LR**:StandardScaler + L2,C 时序 CV 搜索;VIF 诊断(my_pit_lap 16.6 / race_progress 19.8 为已知共线对,其余 <5)
 - **RF(主力)**:max_depth/max_features/min_samples_leaf 网格,class_weight=balanced;最优 {depth=3, mf=0.5, leaf=5}
 - **XGB**:两阶段调参(树结构 → 正则 + 降 lr),early stopping 20,scale_pos_weight
 - **MLP**:d→64→32→1,BN+ReLU+Dropout(0.3),BCEWithLogitsLoss(pos_weight),标签平滑 0.05,梯度裁剪 1.0,验证集 = 训练集最后 3 场
 
-### 消融(2024 测试 AUC,label_hard / label_overall)
+#### 消融(2024 测试 AUC,label_hard / label_overall)
 
 | 消融 | LR | RF |
 |---|---|---|
@@ -172,7 +165,7 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 - phy_diff 可删(LR 上还略有提升),与预期一致(24/39 赛道都是 2,区分度低)
 - 方式B vs 方式A 在 RF 上打平 → 三元组的自适应混合在此样本量下未体现优势
 
-### SC 分组诊断(RF,事后诊断)
+#### SC 分组诊断(RF,事后诊断)
 
 | 窗口内有 SC | n | label_hard AUC |
 |---|---|---|
@@ -181,11 +174,11 @@ Ergast/Kaggle F1 数据集(`data/archive/`:races/circuits/drivers/constructors/r
 
 安全车把 undercut 结算变成近似抛硬币——这正是 `sc_in_window` 必须排除在特征外的原因(事后信息),也界定了该问题的可预测性上限。
 
-### SHAP
+#### SHAP
 
 最优 RF(方式B)上运行:`plots/v2_rf_shap_summary.png` / `v2_rf_shap_bar.png`;PR 曲线 `plots/v2_pr_curves_*.png`。gap_before 主导,其后为 circuit_pit_prior、车队偏移先验——方式B下模型主要在信先验,与小样本下收缩估计的预期一致。
 
-## 复现
+### 复现
 
 ```bash
 python era_test.py           # W1: era 检验 (results/era_test_*.csv)
@@ -202,11 +195,3 @@ f1u/
 ```
 
 v1 遗留脚本(`analysis.py`、`logistic_regression_model.py`、`random_forest_model.py` 等)保留作对照,不再维护。
-
-## 简历数字(可直接引用)
-
-- 916 个 undercut 决策样本(2018–2024,严格决策时刻特征),RF 在 2024 完整赛季外推测试 AUC **0.788**(合并 era 控制后 0.796)
-- 形式化泄露修正:识别并移除 5 类事后特征,证明 v1 虚高主要来自随机切分协议(时序 CV 虚高 +0.021)
-- era 自然实验:23 条配对赛道,新规则超车中位数 +25.9%,Wilcoxon p=0.079 → 按预注册规则合并数据 + era 控制变量,AUC +0.008
-- EB 收缩框架:消融证明其信息增量集中在"缩小差距"标签(AUC +0.06~0.07)
-- SC 诊断:无 SC 窗口 AUC 0.822 vs 有 SC 0.493,量化问题的不可约噪声
